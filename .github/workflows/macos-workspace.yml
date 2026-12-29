@@ -1,0 +1,37 @@
+name: Check workspace saves on macOS
+
+on:
+  push:
+    branches:
+      - verify/macos-save-notifications
+
+permissions:
+  contents: read
+
+jobs:
+  save-notifications:
+    if: github.repository_owner == 'NewtonLebnitz'
+    runs-on: macos-15
+    timeout-minutes: 40
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      RUST_TEST_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Record host and revision
+        run: |
+          sw_vers
+          uname -m
+          git rev-parse HEAD
+          rustc -Vv
+          cargo -V
+      - name: Check storage
+        run: cargo test --locked -p nekolattice-storage --lib
+      - name: Check workspace policy and notifications
+        run: cargo test --locked -p nekolattice-service --features remote-workspace --lib workspace::policy_tests
+      - name: Check desktop subscriptions
+        run: cargo test --locked -p nekolattice-desktop --bin NekoLattice bridge_workspace_changes
