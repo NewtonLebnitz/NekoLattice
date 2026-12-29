@@ -11,7 +11,7 @@ permissions:
 jobs:
   save-notifications:
     if: github.repository_owner == 'NewtonLebnitz'
-    runs-on: macos-26-intel
+    runs-on: macos-26
     timeout-minutes: 40
     env:
       CARGO_INCREMENTAL: "0"
