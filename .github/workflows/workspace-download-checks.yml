@@ -1,0 +1,51 @@
+name: Verify workspace downloads
+
+on:
+  push:
+    branches: [verify/windows-workspace-downloads]
+
+permissions:
+  contents: read
+
+jobs:
+  downloads:
+    if: github.repository_owner == 'NewtonLebnitz'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-26-intel, ubuntu-latest]
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+      RUST_TEST_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Record build
+        run: |
+          git rev-parse HEAD
+          rustc -Vv
+          cargo -V
+      - name: Windows test volume
+        if: runner.os == 'Windows'
+        run: |
+          $temp = Get-Item -LiteralPath ([IO.Path]::GetTempPath())
+          Get-Volume -DriveLetter $temp.PSDrive.Name | Select-Object DriveLetter, FileSystem
+      - name: Linux desktop dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential libayatana-appindicator3-dev libgtk-3-dev libssl-dev libxdo-dev librsvg2-dev libwebkit2gtk-4.1-dev pkg-config
+      - name: Local files
+        run: cargo test --locked -p nekolattice-storage --lib -- workspace::tests::download_ workspace::tests::upload_
+      - name: Workspace copy and resume
+        run: 'cargo test --locked -p nekolattice-service --features remote-workspace --lib workspace::copy::'
+      - name: Desktop TCP round trips
+        run: 'cargo test --locked -p nekolattice-desktop --bin NekoLattice workspace_copy::'
+      - name: Full Linux Rust suite
+        if: runner.os == 'Linux'
+        run: cargo test --workspace --locked --no-fail-fast
