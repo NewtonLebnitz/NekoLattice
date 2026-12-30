@@ -1,0 +1,64 @@
+name: Compare Windows direct endpoints
+on:
+  push:
+    branches: [verify/windows-gso-selection]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: windows-latest
+    if: github.repository_owner == 'NewtonLebnitz'
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 4
+          persist-credentials: false
+      - name: Check the release build
+        run: |
+          rustc -Vv
+          cargo test --locked --release -p nekolattice-network --lib iroh_transport
+      - name: Compile both revisions with the same driver
+        shell: bash
+        run: |
+          cargo build --locked --release -p nekolattice-network --example measure_direct
+          cp target/release/examples/measure_direct.exe adaptive.exe
+          git show 88edfb528eeb8f7fe9b3a685ebecbb8fefc14584:crates/nekolattice-network/src/iroh_transport.rs > crates/nekolattice-network/src/iroh_transport.rs
+          cargo build --locked --release -p nekolattice-network --example measure_direct
+          cp target/release/examples/measure_direct.exe previous.exe
+      - name: Check cold probes and concurrent callers
+        shell: bash
+        run: |
+          for i in {1..40}; do ./adaptive.exe probe; done
+      - name: Compare connection setup and echo times
+        shell: pwsh
+        run: |
+          function Measure-DirectTransfer([string]$Variant) {
+            $info = [System.Diagnostics.ProcessStartInfo]::new((Join-Path (Get-Location) "$Variant.exe"))
+            $info.UseShellExecute = $false
+            $info.CreateNoWindow = $true
+            $info.RedirectStandardOutput = $true
+            $p = [System.Diagnostics.Process]::Start($info)
+            $read = $p.StandardOutput.ReadToEndAsync()
+            $peak = 0
+            while (-not $p.WaitForExit(10)) {
+              $p.Refresh()
+              if (-not $p.HasExited) {
+                $peak = [Math]::Max([long]$peak, [long]$p.PeakWorkingSet64)
+              }
+            }
+            if ($p.ExitCode -ne 0) { throw "$Variant failed" }
+            $cpu = $p.TotalProcessorTime.TotalMilliseconds
+            Write-Output "variant $Variant cpu_ms=$cpu peak_bytes=$peak"
+            Write-Output ($read.GetAwaiter().GetResult())
+            $p.Dispose()
+          }
+          foreach ($i in 1..8) {
+            if ($i % 2) {
+              Measure-DirectTransfer "previous"
+              Measure-DirectTransfer "adaptive"
+            } else {
+              Measure-DirectTransfer "adaptive"
+              Measure-DirectTransfer "previous"
+            }
+          }
