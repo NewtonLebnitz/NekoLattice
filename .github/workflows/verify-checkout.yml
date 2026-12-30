@@ -1,0 +1,40 @@
+name: Check Windows checkout
+on:
+  push:
+    branches: [verify/windows-checkout-bytes]
+permissions:
+  contents: read
+jobs:
+  checkout:
+    if: github.repository_owner == 'NewtonLebnitz'
+    runs-on: windows-latest
+    timeout-minutes: 35
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+      RUST_TEST_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check out the exact patch with automatic CRLF conversion
+        shell: bash
+        run: |
+          git -c core.autocrlf=true worktree add --detach check HEAD^
+          git -C check rev-parse HEAD
+          git -C check ls-files --eol README.md docs/bundle-samples/*/files/* apps/desktop/src/App.tsx
+          git -C check ls-files --eol README.md | grep 'w/crlf'
+      - name: Check desktop sources and sample payloads
+        working-directory: check
+        run: |
+          npm ci
+          node --test "apps/desktop/test/*.test.*" "scripts/*.test.mjs"
+          npm run build
+      - name: Run workspace tests
+        working-directory: check
+        run: cargo test --workspace --locked --no-fail-fast
