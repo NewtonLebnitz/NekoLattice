@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 4
+          fetch-depth: 8
           persist-credentials: false
       - name: Check the release build
         run: |
@@ -23,14 +23,27 @@ jobs:
         run: |
           mkdir -p crates/nekolattice-network/examples
           cp .github/checks/measure_direct.rs crates/nekolattice-network/examples/
-          cargo build --locked --release -p nekolattice-network --example measure_direct
-          cp target/release/examples/measure_direct.exe adaptive.exe
-          python -c "from pathlib import Path; assert any(b'local-gso-check' in p.read_bytes() for p in Path('target/release/deps').glob('libnekolattice_network-*.rlib'))"
+          build_variant() {
+            cargo build --locked --release -p nekolattice-network --example measure_direct --message-format=json-render-diagnostics > build.json
+            python - "$1" <<'PY'
+          import json, sys
+          from pathlib import Path
+          targets = [json.loads(line) for line in Path("build.json").read_text("utf-8").splitlines()]
+          libs = [entry for entry in targets if entry.get("reason") == "compiler-artifact" and entry["target"]["name"] == "nekolattice_network" and "lib" in entry["target"]["kind"]]
+          assert len(libs) == 1 and not libs[0]["fresh"], libs
+          lib = next(Path(name) for name in libs[0]["filenames"] if name.endswith(".rlib"))
+          depfiles = [lib.with_suffix(".d"), lib.with_name(lib.stem.removeprefix("lib") + ".d")]
+          deps = next(file.read_text("utf-8") for file in depfiles if file.is_file())
+          has_probe = ("iroh_transport/windows_gso.rs" in deps.replace(chr(92), "/"))
+          print(sys.argv[1], "rebuilt with probe:", has_probe)
+          assert has_probe == (sys.argv[1] == "adaptive")
+          PY
+            cp target/release/examples/measure_direct.exe "$1.exe"
+          }
+          build_variant adaptive
           sleep 3
           git show 88edfb528eeb8f7fe9b3a685ebecbb8fefc14584:crates/nekolattice-network/src/iroh_transport.rs > crates/nekolattice-network/src/iroh_transport.rs
-          cargo build --locked --release -p nekolattice-network --example measure_direct
-          cp target/release/examples/measure_direct.exe previous.exe
-          python -c "from pathlib import Path; libs = list(Path('target/release/deps').glob('libnekolattice_network-*.rlib')); assert libs and all(b'local-gso-check' not in p.read_bytes() for p in libs)"
+          build_variant previous
       - name: Check cold probes and concurrent callers
         shell: bash
         run: |
