@@ -1,0 +1,112 @@
+name: Verify Windows UDP selection
+on:
+  push:
+    branches: [verify/windows-gso-bounded]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: windows-latest
+    if: github.repository_owner == 'NewtonLebnitz'
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 8
+          persist-credentials: false
+      - name: Check the release build
+        run: |
+          rustc -Vv
+          cargo test --locked --release -p nekolattice-network --lib iroh_transport
+      - name: Compile both revisions with the same driver
+        shell: bash
+        run: |
+          mkdir -p crates/nekolattice-network/examples
+          cp .github/checks/measure_direct.rs crates/nekolattice-network/examples/
+          build_variant() {
+            cargo build --locked --release -p nekolattice-network --example measure_direct --message-format=json-render-diagnostics > build.json
+            python - "$1" <<'PY'
+          import json, sys
+          from pathlib import Path
+          targets = [json.loads(line) for line in Path("build.json").read_text("utf-8").splitlines()]
+          libs = [entry for entry in targets if entry.get("reason") == "compiler-artifact" and entry["target"]["name"] == "nekolattice_network" and "lib" in entry["target"]["kind"]]
+          assert len(libs) == 1 and not libs[0]["fresh"], libs
+          lib = next(Path(name) for name in libs[0]["filenames"] if name.endswith(".rlib"))
+          depfiles = [lib.with_suffix(".d"), lib.with_name(lib.stem.removeprefix("lib") + ".d")]
+          deps = next(file.read_text("utf-8") for file in depfiles if file.is_file())
+          has_probe = ("iroh_transport/windows_gso.rs" in deps.replace(chr(92), "/"))
+          print(sys.argv[1], "rebuilt with probe:", has_probe)
+          assert has_probe == (sys.argv[1] == "adaptive")
+          PY
+            cp target/release/examples/measure_direct.exe "$1.exe"
+          }
+          build_variant adaptive
+          sleep 3
+          git show 88edfb528eeb8f7fe9b3a685ebecbb8fefc14584:crates/nekolattice-network/src/iroh_transport.rs > crates/nekolattice-network/src/iroh_transport.rs
+          build_variant previous
+      - name: Check cold probes and concurrent callers
+        shell: bash
+        run: |
+          for i in {1..40}; do ./adaptive.exe probe; done
+      - name: Compare connection setup and echo times
+        shell: pwsh
+        run: |
+          function Measure-DirectTransfer([string]$Variant) {
+            $info = [System.Diagnostics.ProcessStartInfo]::new((Join-Path (Get-Location) "$Variant.exe"))
+            $info.UseShellExecute = $false
+            $info.CreateNoWindow = $true
+            $info.RedirectStandardOutput = $true
+            $p = [System.Diagnostics.Process]::Start($info)
+            $read = $p.StandardOutput.ReadToEndAsync()
+            $peak = 0
+            while (-not $p.WaitForExit(10)) {
+              $p.Refresh()
+              if (-not $p.HasExited) {
+                $peak = [Math]::Max([long]$peak, [long]$p.PeakWorkingSet64)
+              }
+            }
+            if ($p.ExitCode -ne 0) { throw "$Variant failed" }
+            $cpu = $p.TotalProcessorTime.TotalMilliseconds
+            Write-Output "variant $Variant cpu_ms=$cpu peak_bytes=$peak"
+            Write-Output ($read.GetAwaiter().GetResult())
+            $p.Dispose()
+          }
+          foreach ($i in 1..16) {
+            if ($i % 2) {
+              Measure-DirectTransfer "previous"
+              Measure-DirectTransfer "adaptive"
+            } else {
+              Measure-DirectTransfer "adaptive"
+              Measure-DirectTransfer "previous"
+            }
+          }
+  suites:
+    runs-on: ${{ matrix.os }}
+    if: github.repository_owner == 'NewtonLebnitz'
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-26-intel]
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+      RUST_TEST_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Record platform
+        run: rustc -Vv
+      - name: Linux desktop dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential libayatana-appindicator3-dev libgtk-3-dev libssl-dev libxdo-dev librsvg2-dev libwebkit2gtk-4.1-dev pkg-config
+      - name: Check direct transfer with concurrent tests
+        run: cargo test --locked -p nekolattice-network --lib iroh_transport -- --test-threads=4
+      - name: Run authenticated desktop transfers
+        run: cargo test --locked -p nekolattice-desktop --bin NekoLattice iroh_send
+      - name: Run workspace tests
+        run: cargo test --locked --workspace --no-fail-fast
