@@ -1,47 +1,28 @@
-name: Direct iroh verification
+name: Direct iroh release measurements
 on:
   push:
     branches: [verify/windows-iroh-direct]
 permissions:
   contents: read
 jobs:
-  direct:
+  release:
     if: github.repository_owner == 'NewtonLebnitz'
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, ubuntu-latest, macos-26-intel]
-    env:
-      CARGO_PROFILE_DEV_DEBUG: "0"
-      CARGO_PROFILE_TEST_DEBUG: "0"
-      CARGO_INCREMENTAL: "0"
-      RUST_TEST_THREADS: "1"
+    runs-on: windows-latest
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Record revision and toolchain
+      - name: Check direct streams with optimizations
         run: |
-          git rev-parse HEAD
           rustc -Vv
-          cargo -V
-      - name: Linux desktop dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential libayatana-appindicator3-dev libgtk-3-dev libssl-dev libxdo-dev librsvg2-dev libwebkit2gtk-4.1-dev pkg-config
-      - name: Check direct transport
-        run: cargo test --locked -p nekolattice-network --lib iroh_transport::tests
-      - name: Check authenticated desktop transfers
-        run: cargo test --locked -p nekolattice-desktop --bin NekoLattice iroh_send
-      - name: Full Rust suite
-        run: cargo test --locked --workspace --no-fail-fast
-      - name: Compare direct UDP send modes locally
-        if: runner.os == 'Windows'
+          cargo test --locked --release -p nekolattice-network --lib iroh_transport::tests
+      - name: Compare optimized sends with and without segmentation
         shell: bash
         run: |
           mkdir -p crates/nekolattice-network/examples
           cp .github/checks/compare_direct.rs crates/nekolattice-network/examples/
-          cargo run --locked -p nekolattice-network --example compare_direct
+          cargo build --locked --release -p nekolattice-network --example compare_direct
+          for trial in 1 2 3; do
+            ./target/release/examples/compare_direct.exe
+          done
