@@ -1,0 +1,41 @@
+name: Verify combined contributions for arm64 on Intel macOS
+on:
+  push:
+    branches: [verify/adapter-session-cross]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository_owner == 'NewtonLebnitz'
+    runs-on: macos-26-intel
+    timeout-minutes: 35
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+      RUST_TEST_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check the architecture and integration tree
+        run: |
+          git checkout --detach HEAD^
+          git rev-parse HEAD
+          rustc -Vv
+          test "$(uname -m)" = x86_64
+          test "$(node -p process.arch)" = x64
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - run: node --test --test-reporter=tap "apps/desktop/test/*.test.*" "scripts/*.test.mjs"
+      - run: rustup target add aarch64-apple-darwin
+      - name: Compile and link Apple Silicon network tests without executing them
+        run: |
+          cargo test -p nekolattice-network --locked --target aarch64-apple-darwin --lib --no-run
+          file target/aarch64-apple-darwin/debug/deps/nekolattice_network-* | grep 'Mach-O 64-bit executable arm64'
+      - name: Run the integrated handshake tests natively on Intel
+        run: cargo test --locked -p nekolattice-network --lib tcp_file::tests::handshake -- --test-threads=4
