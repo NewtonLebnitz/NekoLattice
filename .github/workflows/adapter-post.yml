@@ -1,0 +1,33 @@
+name: Verify local adapter
+on:
+  push:
+    branches: [verify/adapter-post]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository_owner == 'NewtonLebnitz'
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-26-intel]
+        node: [22, 24]
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check out the exact adapter commit
+        shell: bash
+        run: |
+          git checkout --detach HEAD^
+          git rev-parse HEAD
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - name: Desktop and script tests
+        run: node --test --test-reporter=tap "apps/desktop/test/*.test.*" "scripts/*.test.mjs"
