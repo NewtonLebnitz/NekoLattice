@@ -1,0 +1,33 @@
+name: Check adapter bundle paths
+on:
+  push:
+    branches: [verify/transfer-364-a]
+permissions:
+  contents: read
+jobs:
+  adapter:
+    if: github.repository_owner == 'NewtonLebnitz'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-26-intel]
+        node: [22, 24]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Use only the patch commit
+        shell: bash
+        run: |
+          git checkout --detach HEAD^
+          git rev-parse HEAD
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - run: node --test apps/desktop/test/genericAdapter/workflow.mjs
+      - run: node --test "apps/desktop/test/*.test.*" "scripts/*.test.mjs"
