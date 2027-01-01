@@ -1,0 +1,47 @@
+name: Check transfer regression 363
+on:
+  push:
+    branches: [verify/transfer-363-a]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository_owner == 'NewtonLebnitz'
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-26-intel]
+    timeout-minutes: 40
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+      RUST_TEST_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Use the exact test commit
+        shell: bash
+        run: |
+          git checkout --detach HEAD^
+          git rev-parse HEAD
+          rustc -Vv
+      - name: Install desktop prerequisites
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential libayatana-appindicator3-dev libgtk-3-dev libssl-dev libxdo-dev librsvg2-dev libwebkit2gtk-4.1-dev pkg-config
+      - name: Check formatting
+        run: cargo fmt --all --check
+      - name: Check relay ticket and direct mode offline
+        run: cargo test --locked -p nekolattice-sidecar --bin nekolattice-sidecar relay_mode_does_not_issue_a_direct_only_ticket
+      - name: Test workspace
+        run: cargo test --locked --workspace --no-fail-fast
+      - name: Run the two Docker tests with the documented image
+        if: runner.os == 'Linux'
+        run: |
+          docker pull alpine@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2
+          cargo test --locked --workspace workspace::sandbox::tests::local_container -- --ignored --test-threads=1
